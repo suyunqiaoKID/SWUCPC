@@ -1,0 +1,43 @@
+name: SWUCPC dev
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: swucpc-dev-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      IMAGE: ghcr.io/suyunqiaokid/swucpc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile C++20, run CTest and smoke-test the image
+        run: bash scripts/check.sh "$IMAGE:$GITHUB_SHA" "$GITHUB_SHA"
+      - name: Publish the current master only
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "master changed, skipping dev tag"
+            exit 0
+          fi
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:dev"
+          docker push "$IMAGE:dev"
